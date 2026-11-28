@@ -4,7 +4,7 @@ export interface IConfig extends EnvPrompt {
   [name: string]: string | boolean | null;
 }
 export interface WebpInterface {
-  quality: string | number;
+  quality?: string | number;
 }
 
 export * from "./actionOpts";

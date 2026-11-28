@@ -8,5 +8,5 @@ export interface FilesizeResult {
   all: number;
   folder: number;
   num: number;
-  errors: Error[];
+  errors: Error[] | null;
 }

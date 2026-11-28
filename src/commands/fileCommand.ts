@@ -13,47 +13,45 @@ import {
   transferToWebp,
 } from "@/actions/file";
 
+import inquirer from "inquirer";
 import ora from "ora";
 import pc from "picocolors";
 import prettyBytes from "pretty-bytes";
-import path from "node:path";
 import { WebpInterface } from "@/interfaces";
 import { RenameOption } from "@/interfaces/Ioption";
-import { FilesizeResult } from "@/interfaces/actionOpts";
 import { formatDuring } from "@/utils/timeUtil";
 import { exec } from "node:child_process";
 import { promisify } from "node:util";
-import { readFile } from "node:fs/promises";
 
 const execAsync = promisify(exec);
 
 interface CodeOption {
-  path: string;
+  path?: string | boolean;
 }
+
+const toErrorMessage = (err: unknown) =>
+  err instanceof Error ? err.message : String(err);
+
 export function FileCommand(program: Command): void {
-  let fileCmd = program.command("file").description("一些文件操作");
+  const fileCmd = program.command("file").description("一些文件操作");
   fileCmd
     .command("code")
     .option("-p, --path [path]", "路径,例子: ./res")
     .description("生成代码引用")
     .action((cmd: CodeOption) => {
-      if (cmd.path) {
-        genCodeDemo(cmd.path);
-      } else {
-        genCodeDemo(".");
-      }
+      genCodeDemo(typeof cmd.path === "string" ? cmd.path : ".");
     });
   fileCmd
     .command("txt")
     .description("生成文本文件")
-    .action(() => {
-      genTxt("./");
+    .action(async () => {
+      await genTxt("./");
     });
   fileCmd
     .command("name")
     .description("打印名字")
-    .action(() => {
-      genName("./");
+    .action(async () => {
+      await genName("./");
     });
   fileCmd
     .command("rename")
@@ -61,106 +59,149 @@ export function FileCommand(program: Command): void {
     .option("-t, --to <file>", "输出文件")
     .description("转为ts")
     .action(async (options: RenameOption) => {
-      let start = performance.now();
+      const start = performance.now();
       const spinner = ora({
         discardStdin: false,
         text: pc.cyan(`重命名中\n`),
       }).start();
-      await renameToTs("./", options);
-      let end = performance.now();
-      spinner.succeed("重命名完毕,用时" + formatDuring(end - start));
+      try {
+        await renameToTs("./", options);
+        spinner.succeed(
+          "重命名完毕,用时" + formatDuring(performance.now() - start),
+        );
+      } catch (err) {
+        spinner.fail(pc.red(toErrorMessage(err)));
+        process.exitCode = 1;
+      }
     });
   fileCmd
     .command("md5 <file>")
     .description("获取md5")
     .action(async (file) => {
       console.log("计算文件md5");
-      getLargeMd5(file);
+      try {
+        await getLargeMd5(file);
+      } catch (err) {
+        console.error(pc.red(toErrorMessage(err)));
+        process.exitCode = 1;
+      }
     });
   fileCmd
     .command("rm <ext> [dirPath]")
     .description("删除文件夹内某类型的文件: ext可以是 .js, .md, .go, .ts等等")
-    .action((ext, dirPath) => {
-      deleteByExtension(ext, dirPath);
+    .action(async (ext, dirPath) => {
+      if (!ext.startsWith(".")) {
+        console.log(pc.red("ext 应为带点的后缀,例如 .js、.md"));
+        process.exitCode = 1;
+        return;
+      }
+      const { confirm } = await inquirer.prompt([
+        {
+          type: "confirm",
+          name: "confirm",
+          message: `确认递归删除 ${dirPath ?? "./"} 下所有 ${ext} 文件?`,
+          default: false,
+        },
+      ]);
+      if (!confirm) return;
+      await deleteByExtension(ext, dirPath);
     });
   fileCmd
     .command("webp [img]")
     .description("图片转换为webp")
-    .option("-q, --quality")
-    .action((img: string, option: WebpInterface) => {
+    .option("-q, --quality <quality>", "质量 1-100", "90")
+    .action((img: string | undefined, option: WebpInterface) => {
       if (img) {
         toWebp(img, option);
       } else {
-        console.log("没有参数");
-        transferToWebp(path.resolve(), option);
+        console.log("没有指定图片,转换当前目录下的图片");
+        transferToWebp(".", option);
       }
     });
   fileCmd
-    .command("lang [jsonFile]")
+    .command("lang <jsonFile>")
     .description("转换minecraft语言为provider")
     .action((jsonFile) => {
-      const langJson = fse.readFileSync(jsonFile).toString();
-
+      let lang: Record<string, unknown>;
+      try {
+        lang = JSON.parse(fse.readFileSync(jsonFile).toString());
+      } catch (err) {
+        console.error(pc.red(`读取或解析 JSON 失败: ${toErrorMessage(err)}`));
+        process.exitCode = 1;
+        return;
+      }
       const provider: string[] = [];
-      Object.entries(JSON.parse(langJson)).forEach(([k, v]) => {
+      Object.entries(lang).forEach(([k, v]) => {
+        if (typeof v !== "string") {
+          console.warn(pc.yellow(`跳过非字符串值: ${k}`));
+          return;
+        }
         provider.push(`add("${k}","${v}");\n`);
       });
       fse.writeFileSync("zh_cn.txt", provider.join(""));
     });
   fileCmd
     .command("folder [itemPath]")
-    .description("powershel获取文件夹大小")
+    .description("powershell获取文件夹大小")
     .action(async (itemPath) => {
-      const res = await getFolderSizeUsePwsh(itemPath);
-      console.log(res);
+      try {
+        const res = await getFolderSizeUsePwsh(itemPath ?? ".");
+        console.log(res);
+      } catch (err) {
+        console.error(pc.red(toErrorMessage(err)));
+        process.exitCode = 1;
+      }
     });
   fileCmd
     .command("pw")
-    .description("powershell命令")
+    .description("查看磁盘容量")
     .action(async () => {
       try {
+        // wmic 在新版 Windows 11 已被移除,改用 PowerShell CIM
         const { stdout } = await execAsync(
-          "wmic logicaldisk get caption,freespace,size /format:csv",
+          `powershell -NoProfile -Command "Get-CimInstance Win32_LogicalDisk | ForEach-Object { '{0},{1},{2}' -f $_.DeviceID.TrimEnd(':'), [math]::Round($_.Size/1GB,2), [math]::Round($_.FreeSpace/1GB,2) }"`,
         );
-        const lines = stdout.trim().split("\n").slice(1);
-        const disks = lines.map((line) => {
-          const [, caption, freespace, size] = line.split(",");
-          return {
-            Drive: caption,
-            FreeSpaceGB:
-              (parseInt(freespace) / 1024 / 1024 / 1024).toFixed(2) + " GB",
-            SizeGB: (parseInt(size) / 1024 / 1024 / 1024).toFixed(2) + " GB",
-          };
-        });
+        const disks = stdout
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map((line) => {
+            const [Drive, SizeGB, FreeSpaceGB] = line.split(",");
+            return {
+              Drive,
+              SizeGB: `${SizeGB} GB`,
+              FreeSpaceGB: `${FreeSpaceGB} GB`,
+            };
+          });
         console.table(disks);
       } catch (err) {
-        console.error(`执行错误: ${err}`);
+        console.error(pc.red(`执行错误: ${toErrorMessage(err)}`));
+        process.exitCode = 1;
       }
     });
   fileCmd
     .command("size [folder]")
     .description("查看文件夹大小")
     .action(async (folder) => {
-      let start = performance.now();
+      const start = performance.now();
       const spinner = ora({
         discardStdin: false,
-        text: pc.cyan(`计算${folder ? folder : "当前"}文件夹大小中...\n`),
+        text: pc.cyan(`计算${folder ?? "当前"}文件夹大小中...\n`),
       }).start();
-      let res: FilesizeResult;
-      if (folder) {
-        res = await getFolderSize(folder);
-        let end = performance.now();
-        spinner.succeed("查询完毕,用时" + formatDuring(end - start));
-      } else {
-        res = await getFolderSize("./");
-        let end = performance.now();
-        spinner.succeed("查询完毕,用时" + formatDuring(end - start));
+      try {
+        const res = await getFolderSize(folder ?? "./");
+        spinner.succeed(
+          "查询完毕,用时" + formatDuring(performance.now() - start),
+        );
+        console.log(
+          pc.cyan(`文件夹的大小是:`),
+          prettyBytes(res.size, { locale: "zh" }),
+        );
+        console.log(pc.cyan(`文件数量:`), pc.green(`${res.num}`));
+        console.log(pc.cyan(`文件夹数量:`), pc.green(`${res.folder}`));
+      } catch (err) {
+        spinner.fail(pc.red(toErrorMessage(err)));
+        process.exitCode = 1;
       }
-      console.log(
-        pc.cyan(`文件夹的大小是:`),
-        prettyBytes(res.size, { locale: "zh" }),
-      );
-      console.log(pc.cyan(`文件数量:`), pc.green(`${res.all - res.folder}`));
-      console.log(pc.cyan(`文件夹数量:`), pc.green(`${res.folder}`));
     });
 }

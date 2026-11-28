@@ -36,7 +36,7 @@ export function CmdCommand(program: Command) {
     });
   cmdCommand
     .command("name")
-    .description("name 用法")
+    .description("打印一个随机名字")
     .action(() => {
       nameCommands();
     });

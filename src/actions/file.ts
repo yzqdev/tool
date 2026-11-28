@@ -80,7 +80,7 @@ export function getLargeMd5(file: string): Promise<string> {
     const stream = createReadStream(file);
     const hash = createHash("md5");
 
-    stream.on("data", (chunk: Buffer) => {
+    stream.on("data", (chunk) => {
       hash.update(chunk);
     });
 
@@ -97,37 +97,29 @@ export function getLargeMd5(file: string): Promise<string> {
     });
   });
 }
+
 export async function genCodeDemo(dir: string) {
   console.log(pc.cyan(`路径是:${dir}`));
-  let files = await readdir(".");
-  let arr = [];
-  let exts = [".ts", ".js"];
-  for (const item of files) {
-    if (exts.includes(path.extname(item))) {
-      arr.push(`@[code](${dir}/${item})\n`);
-    }
-  }
+  const files = await readdir(dir);
+  const exts = [".ts", ".js"];
+  const arr = files
+    .filter((item) => exts.includes(path.extname(item)))
+    .map((item) => `@[code](${dir}/${item})\n`);
 
   await writeFile("code.txt", arr.join(""));
 }
 export async function genTxt(dir: string) {
-  let files = await readdir(dir);
+  const files = await readdir(dir);
 
-  let arr = [];
-  for (let i of files) {
-    arr.push(`"${encodeURIComponent(i)}"`);
-  }
+  const arr = files.map((i) => `"${encodeURIComponent(i)}"`);
 
   await writeFile("arr.txt", `[${arr.join(",")}]`);
 }
 
 export async function genName(dir: string) {
-  let files = await readdir(dir);
+  const files = await readdir(dir);
 
-  let arr = [];
-  for (let i of files) {
-    arr.push(`"${i}"`);
-  }
+  const arr = files.map((i) => `"${i}"`);
 
   await writeFile("name.txt", arr.join("\n"));
 }
@@ -138,26 +130,16 @@ export async function genName(dir: string) {
  * @param options
  */
 export async function renameToTs(dir: string, options: RenameOption) {
-  let filePath = path.resolve(dir);
-  //调用文件遍历方法
-  let fromExt = options.from
+  const filePath = path.resolve(dir);
+  const fromExt = options.from
     ? options.from.split(",")
     : [".mjs", ".js", ".cjs"];
 
-  let toExt = options.to ? options.to : ".ts";
+  const toExt = options.to ?? ".ts";
 
-  if (fromExt) {
-    for (let item of fromExt) {
-      if (!item.includes(".")) {
-        console.log(pc.red("请输入输入参数后缀,类似 .txt,.js"));
-        return;
-      }
-    }
-  }
-  if (options.to) {
-    if (!options.to.includes(".")) {
-      console.log(pc.red("请输入输入参数后缀,类似 .txt,.js"));
-      return;
+  for (const item of [...fromExt, toExt]) {
+    if (!item.includes(".")) {
+      throw new Error("请输入带点的后缀,类似 .txt,.js");
     }
   }
   console.log(pc.red(`rename extension ${fromExt.join(",")} to ${toExt}`));
@@ -206,18 +188,27 @@ export function toWebp(img: string, option: WebpInterface) {
     );
     return;
   }
-  const out = img?.replace(reg, ".webp");
+  const out = img.replace(reg, ".webp");
+  if (out === img) {
+    console.log(pc.yellow(`跳过非图片文件: ${img}`));
+    return;
+  }
   const script = `cwebp.exe -q ${option.quality ?? 90} "${img}" -o "${out}"`;
   console.log(script);
-  shell.exec(script);
+  if (shell.exec(script).code !== 0) {
+    console.log(pc.red(`转换失败: ${img}`));
+    return;
+  }
   console.log(pc.cyan("转换成功!"));
 }
 
-export async function transferToWebp(dir: string, option: WebpInterface) {
-  let files = await readdir(dir);
+const IMG_EXTS = [".jpg", ".png", ".jpeg", ".gif", ".bmp"];
 
-  for (let i of files) {
-    if ((await stat(i)).isFile() && path.extname(i) != ".webp") {
+export async function transferToWebp(dir: string, option: WebpInterface) {
+  const files = await readdir(dir);
+
+  for (const i of files) {
+    if ((await stat(i)).isFile() && IMG_EXTS.includes(path.extname(i).toLowerCase())) {
       toWebp(i, option);
     }
   }
@@ -245,7 +236,11 @@ export async function getFolderSize(
   num: number;
   errors: Error[] | null;
 }> {
-  return await core(itemPath, options, { errors: true });
+  const result = await core(itemPath, options, { errors: true });
+  if (typeof result === "number") {
+    return { size: result, all: 0, folder: 0, num: 0, errors: null };
+  }
+  return result;
 }
 
 async function core(

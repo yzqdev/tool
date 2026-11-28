@@ -5,7 +5,7 @@ import { version } from "../package.json"; // assert { type: "json" };
 /**
  * 初始
  */
-const bootstrap = () => {
+const bootstrap = async () => {
   const program = new commander.Command();
 
   program
@@ -13,7 +13,7 @@ const bootstrap = () => {
     .usage("<command> [options]")
     .helpOption("-h, --help", "如何使用");
   CommandLoader.load(program);
-  program.parse(process.argv);
+  await program.parseAsync(process.argv);
   if (!process.argv.slice(2).length) {
     program.outputHelp();
   }
