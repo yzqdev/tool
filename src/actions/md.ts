@@ -293,6 +293,37 @@ export async function genMarkdownImgs(file: string) {
   }
 }
 
+export function addLanguageToMarkdown(
+  content: string,
+  langId: string = "ts",
+): string {
+  const lines = content.split(/(\r?\n)/);
+  let activeFenceLen = 0;
+
+  for (let i = 0; i < lines.length; i += 2) {
+    const line = lines[i];
+    if (activeFenceLen === 0) {
+      const openMatch = line.match(/^( {0,3})(`{3,})([^\r\n]*)$/);
+      if (openMatch) {
+        const [, indent, ticks, info] = openMatch;
+        if (!info.includes("`")) {
+          activeFenceLen = ticks.length;
+          if (info.trim() === "") {
+            lines[i] = `${indent}${ticks}${langId}`;
+          }
+        }
+      }
+    } else {
+      const closeMatch = line.match(/^( {0,3})(`{3,})[ \t]*$/);
+      if (closeMatch && closeMatch[2].length >= activeFenceLen) {
+        activeFenceLen = 0;
+      }
+    }
+  }
+
+  return lines.join("");
+}
+
 export function addLanguageIdentity(filePath: string, langId: string = "ts") {
   if (!filePath) {
     console.error("请提供 Markdown 文件路径");
@@ -300,26 +331,7 @@ export function addLanguageIdentity(filePath: string, langId: string = "ts") {
     process.exit(1);
   }
   const content = fs.readFileSync(filePath, "utf8");
-
-  // 正则表达式解释:
-  // 1. /```(\S+)?[ \t]*\n/ - 匹配代码块开始标记
-  //   - ``` 匹配三个反引号
-  //   - (\S+)? 可选的非空白字符（语言标识）
-  //   - [ \t]* 可选的空格或制表符
-  //   - \n 换行符（标记代码开始）
-  // 2. ([\s\S]*?) - 非贪婪匹配任意字符（包括换行）直到结束标记
-  // 3. ``` - 结束标记
-  const regex = /^ {0,3}``` *(\S*)? *\r?\n([\s\S]*?)^ {0,3}```\s*$/gm;
-
-  const processed = content.replace(regex, (match, lang, code) => {
-    // 如果存在语言标识，保留原样
-    if (lang) {
-      return match;
-    }
-
-    // 没有语言标识时，添加 'ts' 并保留代码内容
-    return "```" + langId + "\n" + code + "```";
-  });
+  const processed = addLanguageToMarkdown(content, langId);
 
   fs.writeFileSync(filePath, processed, "utf8");
   console.log(`Processed: ${path.basename(filePath)}`);
